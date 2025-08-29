@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+  <title>コーギーふくわらい</title>
+  <style>
+    :root { --btn-pad: clamp(20px, 6vw, 40px); }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      font-family: sans-serif;
+    }
+    canvas {
+      border: 1px solid #333;
+      margin-top: 10px;
+      touch-action: none;
+      /* 幅はJSで設定するのでここでは指定しない */
+    }
+    /* いつでも見える固定ボタン */
+    #controlButton {
+      position: fixed;
+      left: 50%;
+      bottom: calc(env(safe-area-inset-bottom) + 12px);
+      transform: translateX(-50%);
+      padding: var(--btn-pad) calc(var(--btn-pad) * 2);
+      font-size: 0;                /* 文字は非表示 */
+      background: #9bd7ff;
+      border: none;
+      border-radius: 50px;
+      cursor: pointer;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+      touch-action: manipulation;
+      z-index: 10;
+    }
+    #controlButton:active {
+      background: #7bbfe0;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+  <button id="controlButton"></button>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const button = document.getElementById("controlButton");
+
+    // 論理サイズ（描画の基準）。リサイズ時に更新する
+    let LW = 720, LH = 720;
+
+    // 画面サイズに合わせてキャンバスをリサイズ（正方形）
+    function layout() {
+      const dpr = Math.max(1, window.devicePixelRatio || 1);
+      const buttonSpace = Math.max(120, window.innerHeight * 0.18); // ボタン分の余白
+      const size = Math.min(window.innerWidth - 16, window.innerHeight - buttonSpace);
+      const cssSize = Math.max(240, Math.floor(size)); // 最小サイズの保険
+      LW = LH = cssSize;
+
+      // CSSピクセルサイズ
+      canvas.style.width = cssSize + "px";
+      canvas.style.height = cssSize + "px";
+
+      // 実ピクセルサイズ（高DPI対応）
+      canvas.width  = Math.floor(cssSize * dpr);
+      canvas.height = Math.floor(cssSize * dpr);
+
+      // 座標系をCSSピクセルに揃える
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", layout);
+    layout();
+
+    // 状態
+    let mode = "start"; // "start" or "play"
+    const faceImg = new Image();
+    faceImg.src = "face.png";
+
+    // パーツ
+    const partFiles = ["イラスト.png","鼻.png","目１.png","目２.png","耳１.png","耳２.png"];
+    let parts = [];
+    let currentIndex = 0;
+
+    class Part {
+      constructor(src, x, y) {
+        this.img = new Image();
+        this.img.src = src;
+        this.x = x;
+        this.y = y;
+        this.vx = 20;     // ← 今の設定のまま（必要なら 8 に戻してOK）
+        this.vy = 20;
+        this.margin = 40;
+        this.alpha = 1.0;
+        this.state = "wait"; // wait,h,v,fade,hidden,show
+      }
+      update() {
+        if (this.state === "h") {
+          this.x += this.vx;
+          if (this.x < -this.margin || this.x > LW + this.margin) this.vx = -this.vx;
+        } else if (this.state === "v") {
+          this.y += this.vy;
+          if (this.y < -this.margin || this.y > LH + this.margin) this.vy = -this.vy;
+        } else if (this.state === "fade") {
+          this.alpha -= 0.05;
+          if (this.alpha <= 0) { this.alpha = 0; this.state = "hidden"; }
+        }
+      }
+      draw() {
+        if (["h","v","fade","show"].includes(this.state)) {
+          ctx.globalAlpha = this.alpha;
+          ctx.drawImage(this.img, this.x - this.img.width/2, this.y - this.img.height/2);
+          ctx.globalAlpha = 1.0;
+        }
+      }
+      nextState() {
+        if (this.state === "h") { this.vx = 0; this.state = "v"; }
+        else if (this.state === "v") { this.vy = 0; this.state = "fade"; }
+      }
+    }
+
+    function init() {
+      parts = [];
+      for (let i = 0; i < partFiles.length; i++) {
+        parts.push(new Part(partFiles[i], LW/2, LH/4)); // 画面中央上から開始
+      }
+      currentIndex = 0;
+      parts[0].state = "h";
+    }
+
+    // すぐ反応させる
+    function handleButtonPress(e) {
+      e?.preventDefault();
+      if (mode === "start") {
+        init();
+        mode = "play";
+        return;
+      }
+      if (mode === "play") {
+        if (currentIndex < parts.length) {
+          parts[currentIndex].nextState();
+          if (parts[currentIndex].state === "fade") {
+            currentIndex++;
+            if (currentIndex < parts.length) parts[currentIndex].state = "h";
+          }
+        } else {
+          mode = "start"; // もう一度
+        }
+      }
+    }
+    button.addEventListener("pointerdown", handleButtonPress);
+
+    function loop() {
+      // 背景
+      ctx.clearRect(0, 0, LW, LH);
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, LW, LH);
+
+      if (mode === "start") {
+        // スタート画面：face.png を中央やや上に
+        if (faceImg.complete) {
+          const x = LW/2 - faceImg.width/2;
+          const y = LH/4 - faceImg.height/2;
+          ctx.drawImage(faceImg, x, y);
+        }
+        ctx.fillStyle = "#000";
+        ctx.font = "36px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("ふくわらい", LW/2, 60);
+      } else {
+        // プレイ
+        if (currentIndex < parts.length) parts[currentIndex].update();
+        for (const p of parts) {
+          if (p.state === "fade") p.update();
+          p.draw();
+        }
+        if (currentIndex >= parts.length) {
+          if (parts.every(p => p.state === "hidden")) {
+            for (const p of parts) { p.state = "show"; p.alpha = 1.0; }
+          }
+        }
+      }
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>
